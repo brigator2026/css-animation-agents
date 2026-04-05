@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CSS Animation Agent System</title>
+<style>
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+:root {
+  --bg: #0c0c14; --surface: #151520; --surface2: #1c1c2e; --border: #2a2a40;
+  --text: #e0e0f0; --text-dim: #8888aa; --accent: #667eea; --accent2: #764ba2;
+  --green: #43e97b; --red: #ff0844; --yellow: #ffd700;
+}
+html, body { height: 100%; font-family: 'SF Mono','Fira Code','Cascadia Code','Consolas',monospace; font-size: 12px; background: var(--bg); color: var(--text); overflow: hidden; }
+#app { display: grid; grid-template-columns: 1fr 260px; grid-template-rows: auto 1fr auto; grid-template-areas: "header header" "stage debug" "controls controls"; height: 100vh; gap: 1px; background: var(--border); }
+#header { grid-area: header; background: var(--surface); padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); }
+#header h1 { font-size: 13px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: var(--accent); }
+#header .status { font-size: 11px; color: var(--text-dim); }
+#stage-wrapper { grid-area: stage; background: var(--surface); position: relative; overflow: hidden; }
+#stage { border: 1px solid var(--border); border-radius: 4px; box-shadow: 0 0 40px rgba(102,126,234,0.05); }
+#debug-panel, .debug-panel { grid-area: debug; background: var(--surface); overflow-y: auto; border-left: 1px solid var(--border); font-size: 10px; }
+.debug-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--surface2); border-bottom: 1px solid var(--border); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--accent); position: sticky; top: 0; z-index: 10; }
+.debug-header button { background: none; border: 1px solid var(--border); color: var(--text-dim); width: 22px; height: 22px; cursor: pointer; border-radius: 3px; font-size: 14px; line-height: 1; }
+.debug-section { border-bottom: 1px solid var(--border); }
+.debug-section-title { padding: 6px 12px; background: rgba(255,255,255,0.02); font-weight: 600; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-dim); }
+.debug-data { padding: 6px 12px; font-size: 10px; line-height: 1.5; color: var(--green); white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow-y: auto; }
+#timeline-controls, .timeline-controls { grid-area: controls; background: var(--surface); padding: 10px 16px; display: grid; grid-template-columns: auto auto 1fr; gap: 16px; align-items: center; border-top: 1px solid var(--border); }
+.transport { display: flex; gap: 4px; }
+.transport button { width: 34px; height: 28px; border: 1px solid var(--border); background: var(--surface2); color: var(--text-dim); cursor: pointer; border-radius: 4px; font-size: 12px; transition: background 0.15s,color 0.15s,border-color 0.15s; display: flex; align-items: center; justify-content: center; }
+.transport button:hover { background: var(--border); color: var(--text); }
+.transport button.active { border-color: var(--accent); color: var(--accent); background: rgba(102,126,234,0.1); }
+.time-display { display: flex; flex-direction: column; gap: 2px; min-width: 110px; }
+.current-time { font-size: 16px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.frame-counter { font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.fps-display { font-size: 10px; color: var(--green); font-variant-numeric: tabular-nums; }
+.scrubber { width: 100%; }
+.scrub-track { position: relative; height: 28px; background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; overflow: visible; }
+.scrub-filled { position: absolute; top: 0; left: 0; height: 100%; background: linear-gradient(90deg,var(--accent),var(--accent2)); opacity: 0.3; border-radius: 3px 0 0 3px; pointer-events: none; }
+.scrub-head { position: absolute; top: -2px; width: 3px; height: calc(100% + 4px); background: var(--accent); transform: translateX(-50%); pointer-events: none; z-index: 5; box-shadow: 0 0 6px rgba(102,126,234,0.5); }
+.scrub-head::after { content: ''; position: absolute; top: -5px; left: 50%; transform: translateX(-50%); width: 9px; height: 9px; background: var(--accent); border-radius: 50%; }
+.scrub-ticks { position: absolute; inset: 0; pointer-events: none; }
+.tick { position: absolute; top: 0; width: 1px; height: 100%; background: rgba(255,255,255,0.06); }
+.tick::after { content: attr(data-label); position: absolute; bottom: 2px; left: 4px; font-size: 8px; color: var(--text-dim); opacity: 0.6; }
+.scrub-markers { position: absolute; inset: 0; pointer-events: none; }
+.marker { position: absolute; top: 0; width: 2px; height: 100%; border-left: 2px solid var(--yellow); opacity: 0.7; }
+.marker::after { content: ''; position: absolute; top: 0; left: -4px; width: 6px; height: 6px; border-radius: 50%; background: inherit; border: 1px solid; border-color: inherit; }
+.layer { transition: none; }
+.focal-guide { box-sizing: border-box; }
+.guides-controls { padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+.guides-toggle-row { display: flex; align-items: center; gap: 7px; font-size: 10px; color: var(--text-dim); cursor: pointer; user-select: none; }
+.guides-toggle-row:hover { color: var(--text); }
+.guides-toggle-row input[type="checkbox"] { accent-color: var(--accent); width: 11px; height: 11px; cursor: pointer; }
+.text-reveal { display: flex; align-items: center; justify-content: center; font-family: 'SF Mono','Cascadia Code','Fira Code','Consolas',monospace; font-size: 72px; font-weight: 700; letter-spacing: 0.15em; color: #fff; text-transform: uppercase; pointer-events: none; }
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: var(--surface); }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <h1>Agent Animation System</h1>
+    <span class="status">7 Agents Active &middot; 60 FPS &middot; 15s / 900 Frames</span>
+  </div>
+  <div id="stage-wrapper"><div id="stage"></div></div>
+  <div id="debug-panel"></div>
+  <div id="timeline-controls"></div>
+</div>
+<script>
+// ─── Config ───────────────────────────────────────────────────────────────────
+const Config = {
+  fps: 60,
+  frameDuration: 1000 / 60,
+  stage: { width: 1920, height: 1080, focalArea: { x: 480, y: 270, width: 960, height: 540 } },
+  layers: ['background', 'subject', 'overlay', 'effects'],
+  timeline: { totalFrames: 900, totalDuration: 15000 },
+  debug: true,
+};
+
+// ─── TimelineAgent ────────────────────────────────────────────────────────────
+class TimelineAgent {
+  constructor(config) {
+    this.fps = config.fps;
+    this.frameDuration = config.frameDuration;
+    this.totalFrames = config.timeline.totalFrames;
+    this.totalDuration = config.timeline.totalDuration;
+    this.currentFrame = 0;
+    this.currentTime = 0;
+    this.playing = false;
+    this.markers = new Map();
+  }
+  play() { this.playing = true; }
+  pause() { this.playing = false; }
+  advance(deltaMs) {
+    if (!this.playing) return;
+    this.currentTime = Math.min(this.currentTime + deltaMs, this.totalDuration);
+    this.currentFrame = Math.floor(this.currentTime / this.frameDuration);
+    if (this.currentFrame >= this.totalFrames) { this.currentFrame = this.totalFrames; this.playing = false; }
+  }
+  seek(timeMs) { this.currentTime = Math.max(0, Math.min(timeMs, this.totalDuration)); this.currentFrame = Math.floor(this.currentTime / this.frameDuration); }
+  seekFrame(frame) { this.currentFrame = Math.max(0, Math.min(frame, this.totalFrames)); this.currentTime = this.currentFrame * this.frameDuration; }
+  scrub(direction, frames = 1) { this.seekFrame(this.currentFrame + direction * frames); }
+  addMarker(name, frame) { this.markers.set(name, frame); }
+  removeMarker(name) { this.markers.delete(name); }
+  getMarker(name) { return this.markers.get(name); }
+  get progress() { return this.totalFrames > 0 ? this.currentFrame / this.totalFrames : 0; }
+  get seconds() { return this.currentTime / 1000; }
+  get frameInfo() { return { frame: this.currentFrame, time: this.currentTime, progress: this.progress, playing: this.playing, seconds: this.seconds, totalFrames: this.totalFrames }; }
+}
+
+// ─── SceneAgent ───────────────────────────────────────────────────────────────
+class SceneAgent {
+  constructor(config, stageEl) { this.config = config; this.stageEl = stageEl; this.layers = new Map(); this.elements = new Map(); }
+  buildStage() {
+    const { width, height } = this.config.stage;
+    this.stageEl.style.width = width + 'px'; this.stageEl.style.height = height + 'px';
+    this.stageEl.style.position = 'relative'; this.stageEl.style.overflow = 'hidden'; this.stageEl.style.background = '#0a0a0f';
+    this.config.layers.forEach((layerName, i) => {
+      const layer = document.createElement('div');
+      layer.className = 'layer layer-' + layerName; layer.dataset.layer = layerName;
+      layer.style.cssText = 'position:absolute;inset:0;z-index:' + ((i+1)*10) + ';pointer-events:none;';
+      this.stageEl.appendChild(layer); this.layers.set(layerName, layer);
+    });
+    this.buildFocalGuide();
+  }
+  buildFocalGuide() {
+    const { focalArea } = this.config.stage;
+    const guide = document.createElement('div');
+    guide.className = 'focal-guide';
+    guide.style.cssText = 'position:absolute;left:'+focalArea.x+'px;top:'+focalArea.y+'px;width:'+focalArea.width+'px;height:'+focalArea.height+'px;border:1px dashed rgba(255,255,255,0.1);z-index:999;pointer-events:none;display:none;';
+    this.stageEl.appendChild(guide); this.focalGuide = guide;
+  }
+  toggleFocalGuide(show) { this.focalGuide.style.display = show ? 'block' : 'none'; }
+  getLayer(name) { return this.layers.get(name); }
+  addElement(id, layerName, el) {
+    const layer = this.layers.get(layerName); if (!layer) return null;
+    el.dataset.elementId = id; el.style.position = 'absolute'; el.style.willChange = 'transform, opacity';
+    layer.appendChild(el); this.elements.set(id, { el, layer: layerName }); return el;
+  }
+  removeElement(id) { const e = this.elements.get(id); if (e) { e.el.remove(); this.elements.delete(id); } }
+  getElement(id) { return this.elements.get(id)?.el || null; }
+  getLayout() { return { stage: { width: this.config.stage.width, height: this.config.stage.height }, focalArea: this.config.stage.focalArea, layers: [...this.layers.keys()], elements: [...this.elements.entries()].map(([id,v]) => ({ id, layer: v.layer })) }; }
+}
+
+// ─── MotionAgent ──────────────────────────────────────────────────────────────
+class MotionAgent {
+  constructor(config) { this.config = config; this.tracks = new Map(); this.primitives = this.buildPrimitives(); }
+  buildPrimitives() {
+    return {
+      enter: {
+        fadeIn: t => ({ opacity: t }),
+        slideUp: t => ({ transform: `translateY(${(1-t)*60}px)`, opacity: t }),
+        scaleIn: t => ({ transform: `scale(${0.5+t*0.5})`, opacity: t }),
+        riseIn: t => ({ transform: `translateY(${(1-t)*200}px)`, opacity: t }),
+        slideFromLeft: t => ({ transform: `translateX(${(1-t)*-400}px)`, opacity: t }),
+        slideFromRight: t => ({ transform: `translateX(${(1-t)*400}px)`, opacity: t }),
+        expandIn: t => ({ transform: `scale(${0.6+t*0.4}) translateY(${(1-t)*60}px)`, opacity: t }),
+        zoomBurst: t => ({ transform: `scale(${0.3+t*0.7}) rotate(${(1-t)*15}deg)`, opacity: t }),
+      },
+      exit: {
+        fadeOut: t => ({ opacity: 1-t }),
+        dissolve: t => ({ opacity: 1-t, filter: `blur(${t*8}px)` }),
+        blurStretch: t => ({ transform: `scaleY(${1+t*0.4})`, filter: `blur(${t*16}px)`, opacity: 1-t }),
+        shrinkFade: t => ({ transform: `scale(${1-t*0.5})`, filter: `blur(${t*10}px)`, opacity: 1-t }),
+        slideOutDown: t => ({ transform: `translateY(${t*200}px)`, opacity: 1-t }),
+        scaleOut: t => ({ transform: `scale(${1-t*0.5})`, opacity: 1-t }),
+      },
+      idle: {
+        breathe: t => ({ transform: `scale(${1+Math.sin(t*Math.PI*2)*0.02})` }),
+        float: t => ({ transform: `translateY(${Math.sin(t*Math.PI*2)*4}px)` }),
+        pulse: t => ({ opacity: 0.8+Math.sin(t*Math.PI*2)*0.2 }),
+        sway: t => ({ transform: `rotate(${Math.sin(t*Math.PI*2)*2}deg)` }),
+        floatBig: t => ({ transform: `translateY(${Math.sin(t*Math.PI*2)*12}px)` }),
+        energeticSway: t => ({ transform: `rotate(${Math.sin(t*Math.PI*2)*4}deg) translateY(${Math.sin(t*Math.PI*2)*8}px)` }),
+        scalePulse: t => ({ transform: `scale(${1+Math.sin(t*Math.PI*2)*0.05})` }),
+      },
+      distortion: {
+        glitch: t => ({ transform: `translate(${(Math.random()-0.5)*4*t}px,${(Math.random()-0.5)*4*t}px)`, filter: `hue-rotate(${t*90}deg)` }),
+        warp: t => ({ transform: `skewX(${Math.sin(t*Math.PI*4)*5}deg) scaleY(${1+Math.sin(t*Math.PI*6)*0.05})` }),
+        shake: t => ({ transform: `translateX(${Math.sin(t*Math.PI*20)*3*(1-t)}px)` }),
+      },
+    };
+  }
+  addTrack(elementId, keyframes) {
+    if (!this.tracks.has(elementId)) this.tracks.set(elementId, []);
+    this.tracks.get(elementId).push(...keyframes);
+    this.tracks.get(elementId).sort((a,b) => a.startFrame - b.startFrame);
+  }
+  removeTrack(elementId) { this.tracks.delete(elementId); }
+  getPrimitive(category, name) { return this.primitives[category]?.[name] || null; }
+  compute(frame, time, state) {
+    const results = {};
+    for (const [elementId, keyframes] of this.tracks) {
+      for (const kf of keyframes) {
+        if (frame >= kf.startFrame && frame <= kf.endFrame) {
+          const lp = (frame - kf.startFrame) / (kf.endFrame - kf.startFrame || 1);
+          const ep = this.applyEasing(lp, kf.easing || 'easeInOut');
+          let styles;
+          if (kf.primitive) { const fn = this.getPrimitive(kf.primitive.category, kf.primitive.name); styles = fn ? fn(ep) : {}; }
+          else if (kf.compute) { styles = kf.compute(ep, frame, time); }
+          else { styles = this.interpolateProps(kf.from||{}, kf.to||{}, ep); }
+          results[elementId] = { ...(results[elementId]||{}), ...styles };
+        }
+      }
+    }
+    return results;
+  }
+  interpolateProps(from, to, t) {
+    const result = {};
+    for (const key of Object.keys(to)) { const a = parseFloat(from[key])||0, b = parseFloat(to[key])||0, u = String(to[key]).replace(/[\d.-]/g,'')||''; result[key] = `${a+(b-a)*t}${u}`; }
+    return result;
+  }
+  applyEasing(t, type) {
+    switch (type) {
+      case 'linear': return t;
+      case 'easeIn': return t*t;
+      case 'easeOut': return t*(2-t);
+      case 'easeInOut': return t<0.5?2*t*t:-1+(4-2*t)*t;
+      case 'easeInCubic': return t*t*t;
+      case 'easeOutCubic': return (--t)*t*t+1;
+      case 'bounce': {
+        if (t<1/2.75) return 7.5625*t*t;
+        if (t<2/2.75) return 7.5625*(t-=1.5/2.75)*t+0.75;
+        if (t<2.5/2.75) return 7.5625*(t-=2.25/2.75)*t+0.9375;
+        return 7.5625*(t-=2.625/2.75)*t+0.984375;
+      }
+      default: return t<0.5?2*t*t:-1+(4-2*t)*t;
+    }
+  }
+  listPrimitives() { const l={}; for (const [c,p] of Object.entries(this.primitives)) l[c]=Object.keys(p); return l; }
+}
+
+// ─── TransitionAgent ──────────────────────────────────────────────────────────
+class TransitionAgent {
+  constructor(config) { this.config = config; this.transitions = []; this.presets = this.buildPresets(); }
+  buildPresets() {
+    return {
+      crossfade: t => ({ outgoing: { opacity: 1-t }, incoming: { opacity: t } }),
+      blurCross: t => ({ outgoing: { opacity: 1-t, filter: `blur(${t*12}px)` }, incoming: { opacity: t, filter: `blur(${(1-t)*12}px)` } }),
+      wipeLeft: t => ({ outgoing: { clipPath: `inset(0 0 0 ${t*100}%)` }, incoming: { clipPath: `inset(0 ${(1-t)*100}% 0 0)` } }),
+      zoomThrough: t => ({ outgoing: { transform: `scale(${1+t*2})`, opacity: 1-t, filter: `blur(${t*6}px)` }, incoming: { transform: `scale(${2-t})`, opacity: t } }),
+      distortionFlash: t => { const m = t<0.5?t*2:(1-t)*2; return { outgoing: { opacity: t<0.5?1:1-(t-0.5)*2, filter: `brightness(${1+m*3}) contrast(${1+m})` }, incoming: { opacity: t>0.5?(t-0.5)*2:0, filter: `brightness(${1+m*2})` } }; },
+      glitchCut: t => { const j = Math.random()*4-2; return { outgoing: { opacity: t<0.4?1:0, transform: t>0.2&&t<0.5?`translateX(${j}px)`:'none' }, incoming: { opacity: t>0.4?1:0, transform: t>0.4&&t<0.7?`translateX(${j}px)`:'none' } }; },
+      hardCut: t => ({ outgoing: { opacity: t<0.5?1:0 }, incoming: { opacity: t>=0.5?1:0 } }),
+      dissolve: t => ({ outgoing: { opacity: 1-t, filter: `blur(${t*8}px)` }, incoming: { opacity: t } }),
+    };
+  }
+  addTransition(def) {
+    this.transitions.push({ startFrame: def.startFrame, endFrame: def.endFrame, outgoingId: def.outgoingId||null, incomingId: def.incomingId||null, preset: def.preset||'crossfade', custom: def.custom||null, easing: def.easing||'easeInOut' });
+    this.transitions.sort((a,b) => a.startFrame-b.startFrame);
+  }
+  compute(frame, time, state) {
+    const results = {};
+    for (const tr of this.transitions) {
+      if (frame >= tr.startFrame && frame <= tr.endFrame) {
+        const raw = (frame-tr.startFrame)/(tr.endFrame-tr.startFrame||1);
+        const t = this.ease(raw, tr.easing);
+        const fn = tr.custom||this.presets[tr.preset]||this.presets.crossfade;
+        const data = fn(t);
+        if (tr.outgoingId && data.outgoing) results[tr.outgoingId] = {...(results[tr.outgoingId]||{}), ...data.outgoing, transitioning: true};
+        if (tr.incomingId && data.incoming) results[tr.incomingId] = {...(results[tr.incomingId]||{}), ...data.incoming, transitioning: true};
+      }
+    }
+    return results;
+  }
+  ease(t, type) { switch(type){ case 'linear':return t; case 'easeIn':return t*t; case 'easeOut':return t*(2-t); case 'easeInOut':return t<0.5?2*t*t:-1+(4-2*t)*t; default:return t; } }
+  listPresets() { return Object.keys(this.presets); }
+}
+
+// ─── EffectsAgent ─────────────────────────────────────────────────────────────
+class EffectsAgent {
+  constructor(config) { this.config = config; this.activeEffects = []; this.effectRegistry = new Map(); this.registerBuiltins(); }
+  registerBuiltins() {
+    this.registerEffect('glow', (t, p={}) => { const color=p.color||'rgba(255,255,255,0.6)', size=p.size||20, pulse=Math.sin(t*Math.PI*2)*0.5+0.5; return { boxShadow: `0 0 ${size*pulse}px ${color}`, styles:{} }; });
+    this.registerEffect('vignette', (t, p={}) => { const i=p.intensity||0.5; return { styles: { boxShadow: `inset 0 0 ${80*i}px ${40*i}px rgba(0,0,0,${i})` } }; });
+    this.registerEffect('flash', (t, p={}) => { const color=p.color||'rgba(255,255,255,0.8)', decay=Math.max(0,1-t*3); return { overlay:true, cssText:`position:absolute;inset:0;background:${color};opacity:${decay};pointer-events:none;mix-blend-mode:screen;` }; });
+    this.registerEffect('chromatic', (t, p={}) => { const o=(p.offset||3)*(Math.sin(t*Math.PI*4)*0.5+0.5); return { styles: { filter:`drop-shadow(${o}px 0 rgba(255,0,0,0.3)) drop-shadow(${-o}px 0 rgba(0,0,255,0.3))` } }; });
+    this.registerEffect('bubbles', (t, p={}) => {
+      const count=p.count||12, spread=p.spread||380, cx=p.cx||960, cy=p.cy||540, particles=[];
+      for (let i=0;i<count;i++) {
+        const phase=(i/count)*Math.PI*2, angle=phase+t*Math.PI*2*(0.5+(i%3)*0.2), r=spread*(0.4+0.6*Math.sin(phase+t*Math.PI)), size=20+(i%5)*18;
+        particles.push({ x:cx+Math.cos(angle)*r, y:cy+Math.sin(angle)*r*0.6, opacity:Math.max(0,0.15+Math.sin(phase+t*Math.PI*2)*0.1), size, color:`rgba(212,160,74,${0.12+(i%3)*0.06})` });
+      }
+      return { particles };
+    });
+    this.registerEffect('ring', (t, p={}) => {
+      const size=p.size||700, pulse=Math.sin(t*Math.PI*4)*0.5+0.5, scale=1+pulse*0.08, opacity=0.4+pulse*0.3;
+      return { overlay:true, cssText:`position:absolute;left:50%;top:50%;width:${size}px;height:${size}px;margin-left:${-size/2}px;margin-top:${-size/2}px;border-radius:50%;border:3px solid rgba(212,160,74,${opacity.toFixed(3)});box-shadow:0 0 40px rgba(212,160,74,0.3),inset 0 0 40px rgba(212,160,74,0.15);transform:scale(${scale.toFixed(4)});pointer-events:none;` };
+    });
+  }
+  registerEffect(name, fn) { this.effectRegistry.set(name, fn); }
+  addEffect(def) {
+    const effect = { id: def.id||`fx_${Date.now()}_${Math.random().toString(36).slice(2,6)}`, name:def.name, targetId:def.targetId||null, startFrame:def.startFrame, endFrame:def.endFrame, params:def.params||{}, layer:def.layer||'effects' };
+    this.activeEffects.push(effect); this.activeEffects.sort((a,b) => a.startFrame-b.startFrame); return effect.id;
+  }
+  removeEffect(id) { this.activeEffects = this.activeEffects.filter(e=>e.id!==id); }
+  compute(frame, time, state) {
+    const results = {};
+    for (const fx of this.activeEffects) {
+      if (frame>=fx.startFrame && frame<=fx.endFrame) {
+        const t=(frame-fx.startFrame)/(fx.endFrame-fx.startFrame||1), fn=this.effectRegistry.get(fx.name);
+        if (fn) { const data=fn(t,fx.params), key=fx.targetId||`__stage_${fx.id}`; results[key]={...(results[key]||{}),effect:fx.name,...data}; }
+      }
+    }
+    return results;
+  }
+  listEffects() { return [...this.effectRegistry.keys()]; }
+}
+
+// ─── StateManager ─────────────────────────────────────────────────────────────
+class StateManager {
+  constructor(config) { this.config=config; this.agents={}; this.states=new Map(); this.currentState='idle'; this.stateRules=[]; this.history=[]; }
+  registerAgents(agents) { this.agents=agents; }
+  defineState(name, definition) { this.states.set(name,{name,enter:definition.enter||null,exit:definition.exit||null,data:definition.data||{}}); }
+  addRule(rule) { this.stateRules.push({fromState:rule.fromState||'*',toState:rule.toState,condition:rule.condition,priority:rule.priority||0}); this.stateRules.sort((a,b)=>b.priority-a.priority); }
+  evaluate(frame, time) {
+    for (const rule of this.stateRules) {
+      if (rule.fromState!=='*' && rule.fromState!==this.currentState) continue;
+      if (rule.condition(frame,time,this.currentState)) { if (rule.toState!==this.currentState) this.transition(rule.toState,frame); break; }
+    }
+    return { name:this.currentState, data:this.states.get(this.currentState)?.data||{}, frame, time };
+  }
+  transition(newState, frame) {
+    const oldDef=this.states.get(this.currentState), newDef=this.states.get(newState);
+    if (oldDef?.exit) oldDef.exit(this.currentState,newState,frame);
+    this.history.push({from:this.currentState,to:newState,frame}); this.currentState=newState;
+    if (newDef?.enter) newDef.enter(newState,this.currentState,frame);
+  }
+  forceState(name) { if (this.states.has(name)) this.currentState=name; }
+  getState() { return this.currentState; }
+  getHistory() { return [...this.history]; }
+  listStates() { return [...this.states.keys()]; }
+}
+
+// ─── Renderer ─────────────────────────────────────────────────────────────────
+class Renderer {
+  constructor(config, stageEl) { this.config=config; this.stageEl=stageEl; this.frameCount=0; this.fpsHistory=[]; this.effectOverlays=new Map(); this.particleContainers=new Map(); }
+  render(frameData) { const {motion,transitions,effects}=frameData; this.applyMotion(motion); this.applyTransitions(transitions); this.applyEffects(effects); this.trackFps(); this.frameCount++; }
+  applyMotion(motionData) {
+    if (!motionData) return;
+    for (const [id,styles] of Object.entries(motionData)) { const el=this.stageEl.querySelector(`[data-element-id="${id}"]`); if (el) this.applyStyles(el,styles); }
+  }
+  applyTransitions(transitionData) {
+    if (!transitionData) return;
+    for (const [id,data] of Object.entries(transitionData)) { const el=this.stageEl.querySelector(`[data-element-id="${id}"]`); if (!el) continue; const {transitioning,...styles}=data; this.applyStyles(el,styles); }
+  }
+  applyEffects(effectsData) {
+    if (!effectsData) return;
+    const activeIds=new Set(), activeParticleKeys=new Set();
+    for (const [key,data] of Object.entries(effectsData)) {
+      if (data.styles) { const el=this.stageEl.querySelector(`[data-element-id="${key}"]`); if (el) this.applyStyles(el,data.styles); }
+      if (data.overlay||data.pseudo) {
+        activeIds.add(key); let ov=this.effectOverlays.get(key);
+        if (!ov) { ov=document.createElement('div'); ov.className='effect-overlay'; ov.dataset.effectId=key; const l=this.stageEl.querySelector('.layer-effects'); if(l) l.appendChild(ov); this.effectOverlays.set(key,ov); }
+        ov.style.cssText=data.cssText||'';
+      }
+      if (data.boxShadow) { const el=this.stageEl.querySelector(`[data-element-id="${key}"]`); if(el) el.style.boxShadow=data.boxShadow; }
+      if (data.particles) { this.updateParticles(key,data.particles); activeParticleKeys.add(key); }
+    }
+    for (const [key,ov] of this.effectOverlays) { if (!activeIds.has(key)) { ov.remove(); this.effectOverlays.delete(key); } }
+    for (const [key,c] of this.particleContainers) { if (!activeParticleKeys.has(key)) { c.remove(); this.particleContainers.delete(key); } }
+  }
+  updateParticles(key, particles) {
+    let c=this.particleContainers.get(key);
+    if (!c) { c=document.createElement('div'); c.style.cssText='position:absolute;inset:0;pointer-events:none;'; const l=this.stageEl.querySelector('.layer-effects'); if(l) l.appendChild(c); this.particleContainers.set(key,c); }
+    while (c.children.length<particles.length) { const p=document.createElement('div'); p.style.cssText='position:absolute;border-radius:50%;pointer-events:none;will-change:transform,opacity;'; c.appendChild(p); }
+    while (c.children.length>particles.length) c.removeChild(c.lastChild);
+    for (let i=0;i<particles.length;i++) { const pt=particles[i], el=c.children[i]; el.style.left=pt.x+'px'; el.style.top=pt.y+'px'; el.style.width=pt.size+'px'; el.style.height=pt.size+'px'; el.style.opacity=pt.opacity; el.style.transform='translate(-50%,-50%)'; el.style.background=pt.color||'rgba(255,255,255,0.3)'; }
+  }
+  applyStyles(el, styles) { for (const [p,v] of Object.entries(styles)) el.style[p]=v; }
+  trackFps() { const now=performance.now(); this.fpsHistory.push(now); while(this.fpsHistory.length>0&&this.fpsHistory[0]<now-1000) this.fpsHistory.shift(); }
+  get currentFps() { return this.fpsHistory.length; }
+  clear() { for(const[,ov] of this.effectOverlays) ov.remove(); this.effectOverlays.clear(); for(const[,c] of this.particleContainers) c.remove(); this.particleContainers.clear(); }
+}
+
+// ─── GuidesAgent ──────────────────────────────────────────────────────────────
+class GuidesAgent {
+  constructor(config, stageEl) {
+    this.config=config; this.stageEl=stageEl;
+    this.showCenter=true; this.showThirds=true; this.showSafeArea=true; this.showGrid=false;
+    this.overlayEl=null; this.guideEls={}; this._build();
+  }
+  _build() {
+    const overlay=document.createElement('div');
+    overlay.className='guides-overlay'; overlay.style.cssText='position:absolute;inset:0;pointer-events:none;z-index:9999;overflow:hidden;';
+    this.stageEl.appendChild(overlay); this.overlayEl=overlay;
+    this.guideEls={center:this._buildCenter(),thirds:this._buildThirds(),safeArea:this._buildSafeArea(),grid:this._buildGrid(),subject:this._buildSubjectBox()};
+    for (const [,el] of Object.entries(this.guideEls)) overlay.appendChild(el);
+    this._applyVisibility();
+  }
+  _line(axis, pct, opts={}) {
+    const el=document.createElement('div'), color=opts.color||'rgba(255,255,255,0.18)', t=opts.thickness||1;
+    el.style.cssText = axis==='v' ? `position:absolute;top:0;bottom:0;left:${pct}%;width:${t}px;background:${color};transform:translateX(-50%);` : `position:absolute;left:0;right:0;top:${pct}%;height:${t}px;background:${color};transform:translateY(-50%);`;
+    return el;
+  }
+  _buildCenter() {
+    const g=document.createElement('div'); g.style.cssText='position:absolute;inset:0;pointer-events:none;';
+    g.append(this._line('v',50,{color:'rgba(255,255,255,0.25)'}),this._line('h',50,{color:'rgba(255,255,255,0.25)'}));
+    const dot=document.createElement('div'); dot.style.cssText='position:absolute;left:50%;top:50%;width:6px;height:6px;transform:translate(-50%,-50%);border:1px solid rgba(255,255,255,0.5);border-radius:50%;'; g.appendChild(dot); return g;
+  }
+  _buildThirds() {
+    const g=document.createElement('div'); g.style.cssText='position:absolute;inset:0;pointer-events:none;';
+    [33.333,66.666].forEach(p=>{ g.appendChild(this._line('v',p,{color:'rgba(255,220,100,0.15)'})); g.appendChild(this._line('h',p,{color:'rgba(255,220,100,0.15)'})); });
+    [33.333,66.666].forEach(x=>[33.333,66.666].forEach(y=>{ const pt=document.createElement('div'); pt.style.cssText=`position:absolute;left:${x}%;top:${y}%;width:7px;height:7px;transform:translate(-50%,-50%);border:1px solid rgba(255,220,100,0.45);border-radius:50%;`; g.appendChild(pt); })); return g;
+  }
+  _buildSafeArea() {
+    const g=document.createElement('div'); g.style.cssText='position:absolute;inset:0;pointer-events:none;';
+    const {focalArea,width,height}=this.config.stage;
+    const left=(focalArea.x/width)*100, top=(focalArea.y/height)*100, right=((width-focalArea.x-focalArea.width)/width)*100, bottom=((height-focalArea.y-focalArea.height)/height)*100;
+    const rect=document.createElement('div'); rect.style.cssText=`position:absolute;left:${left}%;top:${top}%;right:${right}%;bottom:${bottom}%;border:1px dashed rgba(80,200,255,0.3);border-radius:2px;`;
+    const lbl=document.createElement('div'); lbl.textContent='SAFE AREA'; lbl.style.cssText="position:absolute;top:3px;left:6px;font:500 8px/1 'Consolas',monospace;letter-spacing:1px;color:rgba(80,200,255,0.4);";
+    rect.appendChild(lbl); g.appendChild(rect); return g;
+  }
+  _buildGrid() {
+    const g=document.createElement('div'); g.style.cssText='position:absolute;inset:0;pointer-events:none;';
+    for(let c=1;c<12;c++) g.appendChild(this._line('v',(c/12)*100,{color:'rgba(255,255,255,0.05)'}));
+    for(let r=1;r<8;r++) g.appendChild(this._line('h',(r/8)*100,{color:'rgba(255,255,255,0.05)'}));
+    return g;
+  }
+  _buildSubjectBox() {
+    const g=document.createElement('div'); g.style.cssText='position:absolute;inset:0;pointer-events:none;display:none;';
+    const box=document.createElement('div'); box.style.cssText='position:absolute;border:1px solid rgba(255,100,180,0.5);border-radius:2px;';
+    const lbl=document.createElement('div'); lbl.style.cssText='position:absolute;top:-16px;left:0;font:500 8px/1 monospace;color:rgba(255,100,180,0.6);';
+    box.appendChild(lbl); g.appendChild(box); this._subjectBox=box; this._subjectLabel=lbl; return g;
+  }
+  _applyVisibility() {
+    this.guideEls.center.style.display=this.showCenter?'block':'none';
+    this.guideEls.thirds.style.display=this.showThirds?'block':'none';
+    this.guideEls.safeArea.style.display=this.showSafeArea?'block':'none';
+    this.guideEls.grid.style.display=this.showGrid?'block':'none';
+  }
+  setShowCenter(v){this.showCenter=Boolean(v);this.guideEls.center.style.display=this.showCenter?'block':'none';}
+  setShowThirds(v){this.showThirds=Boolean(v);this.guideEls.thirds.style.display=this.showThirds?'block':'none';}
+  setShowSafeArea(v){this.showSafeArea=Boolean(v);this.guideEls.safeArea.style.display=this.showSafeArea?'block':'none';}
+  setShowGrid(v){this.showGrid=Boolean(v);this.guideEls.grid.style.display=this.showGrid?'block':'none';}
+  setVisible(v){this.overlayEl.style.display=v?'block':'none';}
+  get state(){return{center:this.showCenter,thirds:this.showThirds,safeArea:this.showSafeArea,grid:this.showGrid};}
+  destroy(){this.overlayEl?.remove();}
+}
+
+// ─── Engine ───────────────────────────────────────────────────────────────────
+class Engine {
+  constructor() { this.agents={}; this.running=false; this.lastFrameTime=0; this.rafId=null; this.listeners={}; }
+  init(stageEl) {
+    const timeline=new TimelineAgent(Config), scene=new SceneAgent(Config,stageEl), motion=new MotionAgent(Config), transition=new TransitionAgent(Config), effects=new EffectsAgent(Config), stateManager=new StateManager(Config), renderer=new Renderer(Config,stageEl);
+    scene.buildStage();
+    const guides=new GuidesAgent(Config,stageEl);
+    this.agents={timeline,scene,motion,transition,effects,stateManager,renderer,guides};
+    stateManager.registerAgents(this.agents);
+    this.emit('init',{agents:this.agents}); return this;
+  }
+  play() { if(this.running) return; this.running=true; this.lastFrameTime=performance.now(); this.agents.timeline.play(); this.tick(this.lastFrameTime); this.emit('play'); }
+  pause() { this.running=false; this.agents.timeline.pause(); if(this.rafId) cancelAnimationFrame(this.rafId); this.emit('pause'); }
+  stop() { this.pause(); this.agents.timeline.seek(0); this.update(); this.emit('stop'); }
+  seekFrame(frame) { this.agents.timeline.seekFrame(frame); this.update(); this.emit('seek',{frame}); }
+  seekTime(ms) { this.agents.timeline.seek(ms); this.update(); }
+  tick(now) {
+    if (!this.running) return;
+    const delta=now-this.lastFrameTime, tl=this.agents.timeline;
+    if (delta>=Config.frameDuration) { this.lastFrameTime=now-(delta%Config.frameDuration); tl.advance(delta); this.update(); if(tl.currentFrame>=Config.timeline.totalFrames){this.pause();this.emit('complete');return;} }
+    this.rafId=requestAnimationFrame(t=>this.tick(t));
+  }
+  update() {
+    const {timeline,stateManager,motion,transition,effects,scene,renderer}=this.agents;
+    const frame=timeline.currentFrame, time=timeline.currentTime;
+    const activeState=stateManager.evaluate(frame,time);
+    const motionData=motion.compute(frame,time,activeState);
+    const transitionData=transition.compute(frame,time,activeState);
+    const effectsData=effects.compute(frame,time,activeState);
+    const sceneData=scene.getLayout();
+    renderer.render({frame,time,state:activeState,motion:motionData,transitions:transitionData,effects:effectsData,scene:sceneData});
+    this.emit('frame',{frame,time,state:activeState});
+  }
+  on(event,fn){(this.listeners[event]||=(this.listeners[event]=[])).push(fn);}
+  off(event,fn){const a=this.listeners[event];if(a)this.listeners[event]=a.filter(f=>f!==fn);}
+  emit(event,data){(this.listeners[event]||[]).forEach(fn=>fn(data));}
+  getAgent(name){return this.agents[name];}
+}
+
+// ─── TimelineControls ─────────────────────────────────────────────────────────
+class TimelineControls {
+  constructor(engine, containerEl) { this.engine=engine; this.container=containerEl; this.scrubbing=false; this.elements={}; this.build(); this.bindEvents(); }
+  build() {
+    this.container.innerHTML=''; this.container.className='timeline-controls';
+    const transport=document.createElement('div'); transport.className='transport';
+    const btnStop=this.makeBtn('stop-btn','\u25A0','Stop'), btnPlay=this.makeBtn('play-btn','\u25B6','Play'), btnPause=this.makeBtn('pause-btn','\u2759\u2759','Pause'), btnStepBack=this.makeBtn('step-back-btn','\u25C0\u2758','-1 Frame'), btnStepFwd=this.makeBtn('step-fwd-btn','\u2758\u25B6','+1 Frame');
+    transport.append(btnStop,btnStepBack,btnPlay,btnPause,btnStepFwd);
+    const timeDisplay=document.createElement('div'); timeDisplay.className='time-display';
+    timeDisplay.innerHTML='<span class="current-time">0:00.000</span><span class="frame-counter">F: 0 / 900</span><span class="fps-display">0 FPS</span>';
+    const scrubber=document.createElement('div'); scrubber.className='scrubber';
+    const track=document.createElement('div'); track.className='scrub-track';
+    const filled=document.createElement('div'); filled.className='scrub-filled';
+    const head=document.createElement('div'); head.className='scrub-head';
+    const markers=document.createElement('div'); markers.className='scrub-markers';
+    const ticks=document.createElement('div'); ticks.className='scrub-ticks';
+    const totalSec=this.engine.getAgent('timeline')?.totalDuration/1000||15;
+    for(let s=0;s<=totalSec;s++){const t=document.createElement('div');t.className='tick';t.style.left=`${(s/totalSec)*100}%`;t.dataset.label=s+'s';ticks.appendChild(t);}
+    track.append(filled,head,markers,ticks); scrubber.appendChild(track);
+    this.container.append(transport,timeDisplay,scrubber);
+    this.elements={playBtn:btnPlay,pauseBtn:btnPause,stopBtn:btnStop,stepBackBtn:btnStepBack,stepFwdBtn:btnStepFwd,currentTime:timeDisplay.querySelector('.current-time'),frameCounter:timeDisplay.querySelector('.frame-counter'),fpsDisplay:timeDisplay.querySelector('.fps-display'),scrubTrack:track,scrubFilled:filled,scrubHead:head,markers};
+  }
+  makeBtn(cls,text,title){const b=document.createElement('button');b.className=cls;b.textContent=text;b.title=title;return b;}
+  bindEvents() {
+    const {playBtn,pauseBtn,stopBtn,stepBackBtn,stepFwdBtn,scrubTrack}=this.elements;
+    playBtn.addEventListener('click',()=>this.engine.play());
+    pauseBtn.addEventListener('click',()=>this.engine.pause());
+    stopBtn.addEventListener('click',()=>this.engine.stop());
+    stepBackBtn.addEventListener('click',()=>{this.engine.pause();this.engine.getAgent('timeline').scrub(-1);this.engine.update();});
+    stepFwdBtn.addEventListener('click',()=>{this.engine.pause();this.engine.getAgent('timeline').scrub(1);this.engine.update();});
+    const startScrub=e=>{this.scrubbing=true;this.engine.pause();this.handleScrub(e);};
+    const moveScrub=e=>{if(this.scrubbing)this.handleScrub(e);};
+    const endScrub=()=>{this.scrubbing=false;};
+    scrubTrack.addEventListener('mousedown',startScrub);
+    scrubTrack.addEventListener('touchstart',e=>{e.preventDefault();startScrub(e.touches[0]);});
+    window.addEventListener('mousemove',moveScrub);
+    window.addEventListener('touchmove',e=>moveScrub(e.touches[0]));
+    window.addEventListener('mouseup',endScrub);
+    window.addEventListener('touchend',endScrub);
+    document.addEventListener('keydown',e=>{
+      if(e.target.tagName==='INPUT') return;
+      switch(e.key){
+        case ' ': e.preventDefault(); this.engine.getAgent('timeline').playing?this.engine.pause():this.engine.play(); break;
+        case 'ArrowLeft': e.preventDefault(); this.engine.pause(); this.engine.getAgent('timeline').scrub(-1,e.shiftKey?10:1); this.engine.update(); break;
+        case 'ArrowRight': e.preventDefault(); this.engine.pause(); this.engine.getAgent('timeline').scrub(1,e.shiftKey?10:1); this.engine.update(); break;
+        case 'Home': e.preventDefault(); this.engine.seekFrame(0); break;
+        case 'End': e.preventDefault(); this.engine.seekFrame(this.engine.getAgent('timeline').totalFrames); break;
+      }
+    });
+    this.engine.on('frame',()=>this.updateDisplay());
+    this.engine.on('seek',()=>this.updateDisplay());
+    this.engine.on('stop',()=>this.updateDisplay());
+    this.engine.on('play',()=>this.updatePlayState(true));
+    this.engine.on('pause',()=>this.updatePlayState(false));
+    this.engine.on('complete',()=>this.updatePlayState(false));
+  }
+  handleScrub(e){const rect=this.elements.scrubTrack.getBoundingClientRect(),ratio=Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width));this.engine.seekFrame(Math.round(ratio*this.engine.getAgent('timeline').totalFrames));}
+  updateDisplay(){
+    const tl=this.engine.getAgent('timeline'),renderer=this.engine.getAgent('renderer'),info=tl.frameInfo;
+    const mins=Math.floor(info.seconds/60),secs=Math.floor(info.seconds%60),ms=Math.floor((info.seconds%1)*1000);
+    this.elements.currentTime.textContent=`${mins}:${String(secs).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;
+    this.elements.frameCounter.textContent=`F: ${info.frame} / ${info.totalFrames}`;
+    this.elements.fpsDisplay.textContent=`${renderer.currentFps} FPS`;
+    const pct=info.progress*100;
+    this.elements.scrubFilled.style.width=pct+'%';
+    this.elements.scrubHead.style.left=pct+'%';
+  }
+  updatePlayState(playing){this.elements.playBtn.classList.toggle('active',playing);this.elements.pauseBtn.classList.toggle('active',!playing);this.updateDisplay();}
+  addMarkerUI(frame,label,color='#ff0'){
+    const tl=this.engine.getAgent('timeline'),pct=(frame/tl.totalFrames)*100,m=document.createElement('div');
+    m.className='marker';m.style.left=pct+'%';m.style.borderColor=color;m.title=`${label} (F${frame})`;
+    this.elements.markers.appendChild(m);
+  }
+}
+
+// ─── DebugPanel ───────────────────────────────────────────────────────────────
+class DebugPanel {
+  constructor(engine, containerEl) { this.engine=engine; this.container=containerEl; this.visible=true; this.sections={}; this.build(); this.bindEvents(); }
+  build() {
+    this.container.innerHTML=''; this.container.className='debug-panel';
+    const header=document.createElement('div'); header.className='debug-header'; header.innerHTML='<span>Agent Debug</span><button class="debug-toggle">\u2212</button>';
+    this.container.appendChild(header);
+    const body=document.createElement('div'); body.className='debug-body';
+    const defs=[{id:'timeline',label:'Timeline Agent'},{id:'state',label:'State Manager'},{id:'motion',label:'Motion Agent'},{id:'transition',label:'Transition Agent'},{id:'effects',label:'Effects Agent'},{id:'scene',label:'Scene Agent'},{id:'renderer',label:'Renderer'},{id:'guides',label:'Guides Agent',controls:true}];
+    for (const def of defs) {
+      const section=document.createElement('div'); section.className='debug-section';
+      if (def.controls) {
+        section.innerHTML=`<div class="debug-section-title">${def.label}</div>`;
+        const panel=document.createElement('div'); panel.className='guides-controls';
+        [{key:'center',label:'Center Crosshair',method:'setShowCenter',default:true},{key:'thirds',label:'Rule of Thirds',method:'setShowThirds',default:true},{key:'safeArea',label:'Safe Area',method:'setShowSafeArea',default:true},{key:'grid',label:'Dense Grid',method:'setShowGrid',default:false}].forEach(t=>{
+          const row=document.createElement('label'); row.className='guides-toggle-row';
+          const cb=document.createElement('input'); cb.type='checkbox'; cb.checked=t.default;
+          cb.addEventListener('change',()=>{const a=this.engine.getAgent('guides');if(a)a[t.method](cb.checked);});
+          row.append(cb,document.createTextNode(' '+t.label)); panel.appendChild(row);
+        });
+        section.appendChild(panel); this.sections[def.id]=null;
+      } else {
+        section.innerHTML=`<div class="debug-section-title">${def.label}</div><pre class="debug-data"></pre>`;
+        this.sections[def.id]=section.querySelector('.debug-data');
+      }
+      body.appendChild(section);
+    }
+    this.container.appendChild(body); this.bodyEl=body; this.toggleBtn=header.querySelector('.debug-toggle');
+  }
+  bindEvents() {
+    this.toggleBtn.addEventListener('click',()=>{this.visible=!this.visible;this.bodyEl.style.display=this.visible?'block':'none';this.toggleBtn.textContent=this.visible?'\u2212':'+';});
+    this.engine.on('frame',d=>this.update(d)); this.engine.on('seek',d=>this.update(d)); this.engine.on('stop',()=>this.update({frame:0,time:0,state:{name:'idle'}}));
+  }
+  update(data) {
+    if (!this.visible) return;
+    const tl=this.engine.getAgent('timeline'),sm=this.engine.getAgent('stateManager'),motion=this.engine.getAgent('motion'),transition=this.engine.getAgent('transition'),effects=this.engine.getAgent('effects'),scene=this.engine.getAgent('scene'),renderer=this.engine.getAgent('renderer');
+    this.sections.timeline.textContent=JSON.stringify(tl.frameInfo,null,1);
+    this.sections.state.textContent=JSON.stringify({current:sm.getState(),defined:sm.listStates(),historyLen:sm.getHistory().length},null,1);
+    this.sections.motion.textContent=JSON.stringify({tracks:motion.tracks.size,primitives:motion.listPrimitives()},null,1);
+    this.sections.transition.textContent=JSON.stringify({count:transition.transitions.length,presets:transition.listPresets()},null,1);
+    this.sections.effects.textContent=JSON.stringify({active:effects.activeEffects.length,registered:effects.listEffects()},null,1);
+    this.sections.scene.textContent=JSON.stringify({elements:scene.getLayout().elements.length,layers:scene.getLayout().layers},null,1);
+    this.sections.renderer.textContent=JSON.stringify({fps:renderer.currentFps,framesRendered:renderer.frameCount},null,1);
+  }
+}
+
+// ─── Stage fitting ────────────────────────────────────────────────────────────
+function fitStage(stageEl) {
+  const wrapper=stageEl.parentElement;
+  const scale=Math.min((wrapper.clientWidth-24)/Config.stage.width,(wrapper.clientHeight-24)/Config.stage.height);
+  stageEl.style.position='absolute'; stageEl.style.left='50%'; stageEl.style.top='50%';
+  stageEl.style.marginLeft=(-Config.stage.width/2)+'px'; stageEl.style.marginTop=(-Config.stage.height/2)+'px';
+  stageEl.style.transform=`scale(${scale})`; stageEl.style.transformOrigin='center center';
+}
+
+// ─── Scene setup ──────────────────────────────────────────────────────────────
+function setupScene(engine, controls) {
+  const scene=engine.getAgent('scene'), motion=engine.getAgent('motion'), transition=engine.getAgent('transition'), effects=engine.getAgent('effects'), stateManager=engine.getAgent('stateManager'), timeline=engine.getAgent('timeline');
+  const W=Config.stage.width, H=Config.stage.height;
+  const cx=w=>Math.round((W-w)/2), cy=h=>Math.round((H-h)/2);
+
+  // Background
+  const bgEl=document.createElement('div'); bgEl.style.cssText='position:absolute;inset:0;background:radial-gradient(ellipse at 55% 45%,#171728 0%,#0a0a12 100%);'; scene.addElement('bg','background',bgEl);
+
+  // Shape 1 — circle, sage green, 600px
+  const sh1=document.createElement('div'); sh1.style.cssText=`width:600px;height:600px;left:${cx(600)}px;top:${cy(600)}px;border-radius:50%;background:radial-gradient(circle at 38% 35%,#c8dfc8 0%,#8fbc8f 45%,#5a9b5a 100%);opacity:0;`; scene.addElement('shape1','subject',sh1);
+
+  // Shape 2 — rounded square, slate blue, 700px
+  const sh2=document.createElement('div'); sh2.style.cssText=`width:700px;height:700px;left:${cx(700)}px;top:${cy(700)}px;border-radius:28px;background:linear-gradient(140deg,#5a7fbf 0%,#3d5c8a 60%,#2c4268 100%);opacity:0;`; scene.addElement('shape2','subject',sh2);
+
+  // Shape 3 — wide rectangle, warm cream, 1100x380
+  const sh3=document.createElement('div'); sh3.style.cssText=`width:1100px;height:380px;left:${cx(1100)}px;top:${cy(380)}px;border-radius:16px;background:linear-gradient(120deg,#f0e6d2 0%,#e8dcc8 50%,#d8c8a8 100%);opacity:0;`; scene.addElement('shape3','subject',sh3);
+
+  // Shape 4 — diamond (square rotated 45°), dusty mauve, 580px
+  const sh4=document.createElement('div'); sh4.style.cssText=`width:580px;height:580px;left:${cx(580)}px;top:${cy(580)}px;border-radius:12px;background:linear-gradient(135deg,#d4b0b8 0%,#c89fa3 50%,#a87880 100%);transform:rotate(45deg);opacity:0;`; scene.addElement('shape4','subject',sh4);
+
+  // Shape 5 — ellipse, desaturated teal, 900x520
+  const sh5=document.createElement('div'); sh5.style.cssText=`width:900px;height:520px;left:${cx(900)}px;top:${cy(520)}px;border-radius:50%;background:linear-gradient(145deg,#6fb3b8 0%,#5f9ea0 50%,#3d7f82 100%);opacity:0;`; scene.addElement('shape5','subject',sh5);
+
+  // Shape 6 — hexagonal clip-path, warm amber, 650px
+  const sh6=document.createElement('div'); sh6.style.cssText=`width:650px;height:650px;left:${cx(650)}px;top:${cy(650)}px;clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%);background:linear-gradient(135deg,#e8b864 0%,#d4a04a 50%,#b88030 100%);opacity:0;`; scene.addElement('shape6','subject',sh6);
+
+  // Text final
+  const txtEl=document.createElement('div'); txtEl.className='text-reveal'; txtEl.textContent='MOTION & COMPOSITION';
+  txtEl.style.cssText=`width:${W}px;height:${H}px;left:0;top:0;opacity:0;clip-path:inset(0 100% 0 0);`; scene.addElement('textFinal','overlay',txtEl);
+
+  // States
+  ['state1','state2','state3','state4','state5','state6','finale'].forEach((name,i)=>stateManager.defineState(name,{data:{index:i,label:name}}));
+  [[0,150],[150,300],[300,440],[440,580],[580,700],[700,840],[840,900]].forEach(([s,e],i)=>{
+    stateManager.addRule({fromState:'*',toState:['state1','state2','state3','state4','state5','state6','finale'][i],condition:f=>f>=s&&f<e,priority:1});
+  });
+
+  // Motion tracks
+  motion.addTrack('shape1',[
+    {startFrame:0,endFrame:60,primitive:{category:'enter',name:'riseIn'},easing:'easeOutCubic'},
+    {startFrame:60,endFrame:110,primitive:{category:'idle',name:'floatBig'},easing:'linear'},
+    {startFrame:110,endFrame:140,primitive:{category:'exit',name:'blurStretch'},easing:'easeIn'},
+  ]);
+  motion.addTrack('shape2',[
+    {startFrame:150,endFrame:210,primitive:{category:'enter',name:'slideFromRight'},easing:'easeOutCubic'},
+    {startFrame:210,endFrame:260,primitive:{category:'idle',name:'energeticSway'},easing:'linear'},
+  ]);
+  motion.addTrack('shape3',[
+    {startFrame:300,endFrame:360,primitive:{category:'enter',name:'expandIn'},easing:'easeOutCubic'},
+    {startFrame:360,endFrame:400,primitive:{category:'idle',name:'breathe'},easing:'linear'},
+  ]);
+  motion.addTrack('shape4',[
+    {startFrame:440,endFrame:500,easing:'easeOutCubic',compute:t=>({transform:`rotate(45deg) scale(${0.5+t*0.5})`,opacity:t})},
+    {startFrame:500,endFrame:540,easing:'linear',compute:t=>({transform:`rotate(45deg) scale(${1+Math.sin(t*Math.PI*2)*0.05})`})},
+  ]);
+  motion.addTrack('shape5',[
+    {startFrame:580,endFrame:640,primitive:{category:'enter',name:'slideFromLeft'},easing:'easeOutCubic'},
+    {startFrame:640,endFrame:660,primitive:{category:'idle',name:'energeticSway'},easing:'linear'},
+    {startFrame:660,endFrame:690,primitive:{category:'exit',name:'blurStretch'},easing:'easeIn'},
+  ]);
+  motion.addTrack('shape6',[
+    {startFrame:700,endFrame:760,primitive:{category:'enter',name:'expandIn'},easing:'easeOutCubic'},
+    {startFrame:760,endFrame:800,primitive:{category:'idle',name:'floatBig'},easing:'linear'},
+  ]);
+  motion.addTrack('textFinal',[
+    {startFrame:840,endFrame:882,easing:'easeOut',compute:t=>({clipPath:`inset(0 ${((1-t)*100).toFixed(2)}% 0 0)`,opacity:t<0.15?t/0.15:1})},
+    {startFrame:882,endFrame:900,easing:'easeIn',compute:t=>({clipPath:'inset(0 0% 0 0)',opacity:1-t})},
+  ]);
+
+  // Transitions
+  transition.addTransition({startFrame:110,endFrame:150,outgoingId:'shape1',incomingId:'shape2',preset:'blurCross',easing:'easeInOut'});
+  transition.addTransition({startFrame:260,endFrame:300,outgoingId:'shape2',incomingId:'shape3',preset:'blurCross',easing:'easeInOut'});
+  transition.addTransition({startFrame:400,endFrame:440,outgoingId:'shape3',incomingId:'shape4',preset:'distortionFlash',easing:'easeInOut'});
+  transition.addTransition({startFrame:540,endFrame:580,outgoingId:'shape4',incomingId:'shape5',preset:'zoomThrough',easing:'easeInOut'});
+  transition.addTransition({startFrame:660,endFrame:700,outgoingId:'shape5',incomingId:'shape6',preset:'glitchCut',easing:'easeInOut'});
+  transition.addTransition({startFrame:800,endFrame:840,outgoingId:'shape6',incomingId:'textFinal',preset:'dissolve',easing:'easeInOut'});
+
+  // Effects
+  effects.addEffect({name:'vignette',startFrame:0,endFrame:900,targetId:'bg',params:{intensity:0.45}});
+  effects.addEffect({name:'glow',startFrame:60,endFrame:110,targetId:'shape1',params:{color:'rgba(143,188,143,0.55)',size:50}});
+  effects.addEffect({name:'glow',startFrame:210,endFrame:260,targetId:'shape2',params:{color:'rgba(74,111,165,0.5)',size:50}});
+  effects.addEffect({name:'glow',startFrame:360,endFrame:400,targetId:'shape3',params:{color:'rgba(232,220,200,0.4)',size:60}});
+  effects.addEffect({name:'ring',startFrame:440,endFrame:580,params:{size:750}});
+  effects.addEffect({name:'glow',startFrame:500,endFrame:540,targetId:'shape4',params:{color:'rgba(212,160,74,0.55)',size:50}});
+  effects.addEffect({name:'glow',startFrame:640,endFrame:660,targetId:'shape5',params:{color:'rgba(95,158,160,0.5)',size:60}});
+  effects.addEffect({name:'flash',startFrame:416,endFrame:432,params:{color:'rgba(255,245,220,0.55)'}});
+  effects.addEffect({name:'glow',startFrame:760,endFrame:800,targetId:'shape6',params:{color:'rgba(212,160,74,0.65)',size:60}});
+  effects.addEffect({name:'bubbles',startFrame:700,endFrame:840,params:{count:14,spread:390,cx:W/2,cy:H/2}});
+
+  // Markers
+  [[0,'S1','#8fbc8f'],[110,'T1','#aaaacc'],[150,'S2','#4a6fa5'],[260,'T2','#aaaacc'],[300,'S3','#e8dcc8'],[400,'T3','#aaaacc'],[440,'S4','#c89fa3'],[540,'T4','#aaaacc'],[580,'S5','#5f9ea0'],[660,'T5','#aaaacc'],[700,'S6','#d4a04a'],[800,'T6','#aaaacc'],[840,'FIN','#ff4466']].forEach(([f,l,c])=>{timeline.addMarker(l,f);controls.addMarkerUI(f,l,c);});
+
+  engine.update();
+}
+
+// ─── Bootstrap ────────────────────────────────────────────────────────────────
+const engine = new Engine();
+
+document.addEventListener('DOMContentLoaded', () => {
+  const stageEl=document.getElementById('stage'), controlsEl=document.getElementById('timeline-controls'), debugEl=document.getElementById('debug-panel');
+  engine.init(stageEl);
+  fitStage(stageEl);
+  window.addEventListener('resize',()=>fitStage(stageEl));
+  const controls=new TimelineControls(engine,controlsEl);
+  const debug=new DebugPanel(engine,debugEl);
+  setupScene(engine,controls);
+  const guides=engine.getAgent('guides');
+  guides.setShowCenter(true); guides.setShowThirds(true); guides.setShowSafeArea(true); guides.setShowGrid(false);
+  window.__engine=engine; window.__controls=controls; window.__debug=debug;
+});
+</script>
+</body>
+</html>

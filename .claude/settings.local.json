@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(powershell -Command \"\n\\\\$files = @\\(\n  'C:/Users/Allen/OneDrive/Desktop/ClaudeCode CSSexp2/core/config.js',\n  'C:/Users/Allen/OneDrive/Desktop/ClaudeCode CSSexp2/agents/motionAgent.js',\n  'C:/Users/Allen/OneDrive/Desktop/ClaudeCode CSSexp2/agents/effectsAgent.js',\n  'C:/Users/Allen/OneDrive/Desktop/ClaudeCode CSSexp2/agents/transitionAgent.js',\n  'C:/Users/Allen/OneDrive/Desktop/ClaudeCode CSSexp2/agents/renderer.js',\n  'C:/Users/Allen/OneDrive/Desktop/ClaudeCode CSSexp2/main.js'\n\\)\nforeach \\(\\\\$f in \\\\$files\\) {\n  \\\\$src = Get-Content \\\\$f -Raw\n  \\\\$open  = \\([regex]::Matches\\(\\\\$src, '\\\\{'\\)\\).Count\n  \\\\$close = \\([regex]::Matches\\(\\\\$src, '\\\\}'\\)\\).Count\n  \\\\$name  = Split-Path \\\\$f -Leaf\n  if \\([Math]::Abs\\(\\\\$open - \\\\$close\\) -gt 2\\) {\n    Write-Host \\\\\"MISMATCH \\\\$name  open:\\\\$open close:\\\\$close\\\\\"\n  } else {\n    Write-Host \\\\\"OK  \\\\$name  {\\\\$open}/}\\\\$close\\\\\"\n  }\n}\n\")",
+      "Bash(powershell -Command \"where.exe node; where.exe npm; where.exe npx\" 2>&1)",
+      "Bash(start:*)",
+      "Bash(npx serve:*)",
+      "Bash(gh auth:*)"
+    ]
+  }
+}
